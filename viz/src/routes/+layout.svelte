@@ -8,6 +8,7 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
+	import SEO from '$lib/components/SEO.svelte';
 
 	let { children } = $props();
 </script>
@@ -27,4 +28,5 @@
 		{@render children()}
 	</main>
 	<SiteFooter />
+	<SEO />
 </div>

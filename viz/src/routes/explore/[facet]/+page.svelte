@@ -6,6 +6,9 @@
 	import Loading from '$lib/components/Loading.svelte';
 	import ExploreRail from '$lib/components/ExploreRail.svelte';
 	import SearchIcon from '$lib/components/SearchIcon.svelte';
+	import SEO from '$lib/components/SEO.svelte';
+
+	const SITE_URL = 'https://india-ias-officers.pages.dev';
 
 	type FacetSort = 'officers' | 'officers-asc' | 'current' | 'label' | 'label-desc';
 
@@ -64,11 +67,36 @@
 		void [q, sort];
 		limit = 80;
 	});
+
+	const jsonLd = $derived(
+		facet
+			? {
+					'@context': 'https://schema.org',
+					'@type': 'BreadcrumbList',
+					itemListElement: [
+						{ '@type': 'ListItem', position: 1, name: 'IAS Directory', item: SITE_URL },
+						{
+							'@type': 'ListItem',
+							position: 2,
+							name: facet.label,
+							item: `${SITE_URL}/explore/${facet.id}`
+						}
+					]
+				}
+			: undefined
+	);
 </script>
 
-<svelte:head>
-	<title>{facet ? `${facet.label} — IAS Directory` : 'Explore'}</title>
-</svelte:head>
+{#if facet}
+	<SEO
+		title="{facet.label} - IAS Directory"
+		description="Browse Indian Administrative Service (IAS) officers by {facet.label.toLowerCase()}. Find officers based on {facet.label.toLowerCase()} and explore the directory."
+		url="{SITE_URL}/explore/{facet.id}"
+		{jsonLd}
+	/>
+{:else}
+	<SEO title="Explore - IAS Directory" url="{SITE_URL}/explore" />
+{/if}
 
 <ExploreRail />
 

@@ -9,7 +9,9 @@ const config = {
 	},
 	kit: {
 		adapter: adapter({
-			fallback: 'index.html'
+			// Keep prerendered index.html (with SEO tags) separate from the SPA shell.
+			// Cloudflare Pages serves 404.html for unmatched routes; no _redirects needed.
+			fallback: '404.html'
 		})
 	}
 };

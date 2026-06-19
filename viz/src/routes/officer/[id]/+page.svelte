@@ -25,6 +25,9 @@
 	import StatusBadges from '$lib/components/StatusBadges.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import Loading from '$lib/components/Loading.svelte';
+	import SEO from '$lib/components/SEO.svelte';
+
+	const SITE_URL = 'https://india-ias-officers.pages.dev';
 
 	let officer = $state<NestedOfficer | null>(null);
 	let loading = $state(true);
@@ -182,9 +185,40 @@
 	}
 </script>
 
-<svelte:head>
-	<title>{officer ? `${officer.name} — IAS Directory` : 'Officer profile'}</title>
-</svelte:head>
+{#if officer}
+	{@const cadre = display(officer.cadre)}
+	{@const batch = displayYear(officer.allotment_year)}
+	{@const profileUrl = `${SITE_URL}/officer/${id}`}
+	<SEO
+		title="{officer.name} - IAS Directory"
+		description={`Profile of ${officer.name}, IAS officer${cadre ? ` of the ${cadre} cadre` : ''}${batch ? ` (${batch} batch)` : ''}. Biodata, career postings, education, training and awards.`}
+		url={profileUrl}
+		type="profile"
+		jsonLd={[
+			{
+				'@context': 'https://schema.org',
+				'@type': 'Person',
+				name: officer.name,
+				url: profileUrl,
+				jobTitle: 'Indian Administrative Service Officer',
+				identifier: officer.identity_no,
+				nationality: 'Indian',
+				worksFor: { '@type': 'GovernmentOrganization', name: 'Government of India' },
+				...(cadre ? { affiliation: `${cadre} cadre` } : {})
+			},
+			{
+				'@context': 'https://schema.org',
+				'@type': 'BreadcrumbList',
+				itemListElement: [
+					{ '@type': 'ListItem', position: 1, name: 'IAS Directory', item: SITE_URL },
+					{ '@type': 'ListItem', position: 2, name: officer.name, item: profileUrl }
+				]
+			}
+		]}
+	/>
+{:else}
+	<SEO title="Officer profile — IAS Directory" url="{SITE_URL}/officer/{id}" />
+{/if}
 
 <div class="mx-auto max-w-5xl px-5 py-8">
 	{#if loading}

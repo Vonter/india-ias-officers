@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Fuse from 'fuse.js';
+	import { browser } from '$app/environment';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { canonicalKey } from '$lib/canonical';
@@ -24,6 +25,7 @@
 	import Loading from '$lib/components/Loading.svelte';
 	import ExploreRail from '$lib/components/ExploreRail.svelte';
 	import SearchIcon from '$lib/components/SearchIcon.svelte';
+	import SEO from '$lib/components/SEO.svelte';
 
 	const PAGE_SIZE = 24;
 
@@ -51,10 +53,14 @@
 		['sort', 'sort']
 	];
 
+	// Seeded from the URL on the client only; prerendering has no search params
+	// and forbids reading them, so the static render starts from empty filters.
 	const seeded = emptyFilters() as Record<keyof OfficerFilters, string>;
-	for (const [key, param] of URL_PARAMS) {
-		const value = page.url.searchParams.get(param);
-		if (value) seeded[key] = value;
+	if (browser) {
+		for (const [key, param] of URL_PARAMS) {
+			const value = page.url.searchParams.get(param);
+			if (value) seeded[key] = value;
+		}
 	}
 	const filters = $state<OfficerFilters>(seeded as OfficerFilters);
 	let pageNum = $state(1);
@@ -174,11 +180,25 @@
 	}
 
 	const numberFmt = new Intl.NumberFormat('en-IN');
+
+	const SITE_URL = 'https://india-ias-officers.pages.dev';
+	const jsonLd = {
+		'@context': 'https://schema.org',
+		'@type': 'WebSite',
+		name: 'IAS Directory',
+		url: SITE_URL,
+		potentialAction: {
+			'@type': 'SearchAction',
+			target: {
+				'@type': 'EntryPoint',
+				urlTemplate: `${SITE_URL}/?q={search_term_string}`
+			},
+			'query-input': 'required name=search_term_string'
+		}
+	};
 </script>
 
-<svelte:head>
-	<title>IAS Directory — List of Indian Administrative Service officers</title>
-</svelte:head>
+<SEO {jsonLd} />
 
 <h1 class="sr-only">Officer directory</h1>
 
