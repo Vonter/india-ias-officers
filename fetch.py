@@ -22,7 +22,12 @@ Raw HTML is written verbatim to:
   raw/details/<hash>.html        - one biodata page per unique officer
   raw/index.jsonl                - provenance: row context for each detail file
 
-The script is resumable: a detail already present on disk is never re-fetched.
+The script is resumable: a detail already present on disk is never re-fetched,
+so an interrupted run picks up where it stopped. Officers' biodata changes over
+time (new postings, deputation moves, trainings), so setting FETCH_REFRESH_AFTER
+to an age in hours also re-fetches pages older than that, overwriting them in
+place. Because the check is per page against its mtime, a refresh run is
+resumable on the same terms: pages already refreshed this run are skipped.
 """
 from __future__ import annotations
 
@@ -70,6 +75,10 @@ MAX_RETRIES = int(os.environ.get("FETCH_RETRIES", "4"))
 # Restrict the run, e.g. FETCH_LETTERS=AB or FETCH_MAX_DETAILS=5 for a smoke test.
 RUN_LETTERS = os.environ.get("FETCH_LETTERS", LETTERS)
 MAX_DETAILS = int(os.environ.get("FETCH_MAX_DETAILS", "0"))  # 0 = unlimited
+# Re-fetch pages older than this many hours (0 = only ever fetch new officers).
+REFRESH_AFTER = float(os.environ.get("FETCH_REFRESH_AFTER", "0"))
+# Restrict a refresh to these row hashes (path to a newline-delimited list).
+REFRESH_KEYS_PATH = os.environ.get("FETCH_REFRESH_KEYS", "")
 
 
 # --------------------------------------------------------------------------- #
@@ -201,6 +210,25 @@ def provisional_key(row: dict[str, str]) -> str:
 # --------------------------------------------------------------------------- #
 # Driver
 # --------------------------------------------------------------------------- #
+def load_refresh_keys() -> set[str] | None:
+    """Row hashes eligible for refresh; None means every page qualifies."""
+    if not REFRESH_KEYS_PATH:
+        return None
+    with open(REFRESH_KEYS_PATH, encoding="utf-8") as fh:
+        return {line.strip() for line in fh if line.strip()}
+
+
+def needs_refresh(path: str, key: str, cutoff: float,
+                  eligible: set[str] | None) -> bool:
+    """Whether a page already on disk is stale enough to fetch again."""
+    if not cutoff or (eligible is not None and key not in eligible):
+        return False
+    try:
+        return os.path.getmtime(path) < cutoff
+    except OSError:  # indexed but the file is gone
+        return True
+
+
 def load_seen() -> set[str]:
     seen = set()
     if os.path.exists(INDEX_PATH):
@@ -217,8 +245,13 @@ def main() -> None:
     os.makedirs(DETAIL_DIR, exist_ok=True)
 
     seen = load_seen()
-    fetched = 0
+    eligible = load_refresh_keys()
+    cutoff = time.time() - REFRESH_AFTER * 3600 if REFRESH_AFTER else 0
+    fetched = refreshed = 0
     print(f"Resuming with {len(seen)} officers already on disk.")
+    if cutoff:
+        scope = "all" if eligible is None else f"{len(eligible)} listed"
+        print(f"Refreshing {scope} pages older than {REFRESH_AFTER:g}h.")
 
     index_fh = open(INDEX_PATH, "a", encoding="utf-8")
     try:
@@ -237,7 +270,8 @@ def main() -> None:
             for row in rows:
                 key = provisional_key(row)
                 detail_path = os.path.join(DETAIL_DIR, f"{key}.html")
-                if key in seen or os.path.exists(detail_path):
+                known = key in seen or os.path.exists(detail_path)
+                if known and not needs_refresh(detail_path, key, cutoff, eligible):
                     seen.add(key)
                     continue
 
@@ -254,26 +288,29 @@ def main() -> None:
 
                 with open(detail_path, "w", encoding="utf-8") as fh:
                     fh.write(detail_html)
-                index_fh.write(json.dumps({
-                    "hash": key,
-                    "detail_file": f"details/{key}.html",
-                    "source_letter": letter,
-                    **{k: row[k] for k in
-                       ("name", "service", "cadre", "allotment_year", "date_of_joining")},
-                }) + "\n")
-                index_fh.flush()
+                if known:
+                    refreshed += 1
+                else:
+                    index_fh.write(json.dumps({
+                        "hash": key,
+                        "detail_file": f"details/{key}.html",
+                        "source_letter": letter,
+                        **{k: row[k] for k in
+                           ("name", "service", "cadre", "allotment_year", "date_of_joining")},
+                    }) + "\n")
+                    index_fh.flush()
+                    fetched += 1
                 seen.add(key)
-                fetched += 1
 
-                if fetched % 100 == 0:
-                    print(f"    ... {fetched} new officers fetched", flush=True)
-                if MAX_DETAILS and fetched >= MAX_DETAILS:
+                if (fetched + refreshed) % 100 == 0:
+                    print(f"    ... {fetched} new, {refreshed} refreshed", flush=True)
+                if MAX_DETAILS and fetched + refreshed >= MAX_DETAILS:
                     print(f"Reached FETCH_MAX_DETAILS={MAX_DETAILS}; stopping.")
                     return
                 time.sleep(DELAY + random.uniform(0, DELAY))
     finally:
         index_fh.close()
-        print(f"Done. {fetched} officers fetched this run; "
+        print(f"Done. {fetched} new and {refreshed} refreshed this run; "
               f"{len(seen)} known in total.")
 
 

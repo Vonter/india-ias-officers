@@ -366,6 +366,23 @@ def write_documents(docs: list[dict],
     print(f"  {rel}/combined.parquet: {len(docs)} officers")
 
 
+def freshest_pages(parsed: list[tuple], index: dict[str, dict]) -> dict[str, str]:
+    """Pick one page per identity number, preferring the most recently fetched.
+
+    An officer whose listing row changes upstream (cadre, allotment year, name
+    spelling) is re-fetched under a new row hash while the superseded page stays
+    on disk, so one identity can own several pages. index.jsonl is append-only in
+    fetch order, so a later position there means a fresher page.
+    """
+    rank = {file_hash: position for position, file_hash in enumerate(index)}
+    winner: dict[str, str] = {}
+    for file_hash, identity, _, _ in parsed:
+        current = winner.get(identity)
+        if current is None or rank.get(file_hash, -1) > rank.get(current, -1):
+            winner[identity] = file_hash
+    return winner
+
+
 def main() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(PARTIAL_DIR, exist_ok=True)
@@ -373,19 +390,25 @@ def main() -> None:
 
     officers: list[dict] = []
     child_rows: dict[str, list[dict]] = {k: [] for k, _ in CHILD_SECTIONS.values()}
-    seen_ids: set[str] = set()
 
     files = sorted(glob.glob(os.path.join(DETAIL_DIR, "*.html")))
     print(f"Parsing {len(files)} biodata pages ...")
+    parsed = []
     for path in files:
         file_hash = os.path.splitext(os.path.basename(path))[0]
         with open(path, encoding="utf-8") as fh:
             officer, children = parse_detail(fh.read())
 
         identity = officer.get("identity_no", "")
-        if not identity or identity in seen_ids:
+        if not identity:
             continue
-        seen_ids.add(identity)
+        parsed.append((file_hash, identity, officer, children))
+
+    winner = freshest_pages(parsed, index)
+
+    for file_hash, identity, officer, children in parsed:
+        if winner[identity] != file_hash:
+            continue
 
         meta = index.get(file_hash, {})
         officer["date_of_joining"] = meta.get("date_of_joining", "")
