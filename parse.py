@@ -5,6 +5,10 @@ Each officer's biodata page is a stack of HTML tables. They are matched by the
 section title they carry rather than by position, so the parser is tolerant of
 missing/empty sections.
 
+Only pages whose row is in the latest search grids are used, upstream test
+records ("... Demo") are dropped, and every officer gets a unique ID even where
+the source reuses an identity number (see assign_officers).
+
 The headline dataset is one self-contained nested document per officer,
 published in two equivalent forms:
 
@@ -30,15 +34,19 @@ import glob
 import json
 import os
 import re
+from dataclasses import dataclass
 
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 from bs4 import BeautifulSoup
 
+from fetch import keyed_rows, parse_list_rows
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RAW_DIR = os.path.join(ROOT, "raw")
 DETAIL_DIR = os.path.join(RAW_DIR, "details")
+LIST_DIR = os.path.join(RAW_DIR, "lists")
 INDEX_PATH = os.path.join(RAW_DIR, "index.jsonl")
 DATA_DIR = os.path.join(ROOT, "data")
 PARTIAL_DIR = os.path.join(DATA_DIR, "partial")
@@ -366,21 +374,150 @@ def write_documents(docs: list[dict],
     print(f"  {rel}/combined.parquet: {len(docs)} officers")
 
 
-def freshest_pages(parsed: list[tuple], index: dict[str, dict]) -> dict[str, str]:
-    """Pick one page per identity number, preferring the most recently fetched.
+@dataclass
+class Page:
+    file_hash: str
+    position: int
+    mtime: float
+    officer: dict
+    children: dict[str, list[list[str]]]
 
-    An officer whose listing row changes upstream (cadre, allotment year, name
-    spelling) is re-fetched under a new row hash while the superseded page stays
-    on disk, so one identity can own several pages. index.jsonl is append-only in
-    fetch order, so a later position there means a fresher page.
+    @property
+    def identity(self) -> str:
+        return self.officer.get("identity_no", "")
+
+
+HONORIFIC = re.compile(r"^(?:shri|smt|ms|mrs|mr|dr|km|kum|miss)\.?\s+", re.IGNORECASE)
+TEST_RECORD = re.compile(r"\bdemo\b", re.IGNORECASE)
+SHARED_ID_SUFFIX = re.compile(r"-\d+$")
+
+
+def bare_name(name: str) -> str:
+    """Name with honorifics, spacing and punctuation dropped, for matching people."""
+    name = (name or "").strip()
+    while HONORIFIC.match(name):
+        name = HONORIFIC.sub("", name, count=1)
+    return re.sub(r"[^a-z]", "", name.lower())
+
+
+def fingerprint(name: str, date_of_birth: str, cadre: str, allotment_year: str) -> tuple:
+    return bare_name(name), date_of_birth, cadre, allotment_year
+
+
+def listed_keys() -> set[str] | None:
+    """Row keys in the latest search grids, or None when no grids are on disk.
+
+    Pages whose row has left every grid are superseded: the officer was relisted
+    under a corrected name, cadre, year or identity number and fetched afresh.
     """
-    rank = {file_hash: position for position, file_hash in enumerate(index)}
-    winner: dict[str, str] = {}
-    for file_hash, identity, _, _ in parsed:
-        current = winner.get(identity)
-        if current is None or rank.get(file_hash, -1) > rank.get(current, -1):
-            winner[identity] = file_hash
-    return winner
+    paths = glob.glob(os.path.join(LIST_DIR, "list_*.html"))
+    if not paths:
+        return None
+    keys: set[str] = set()
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            keys.update(key for key, _ in keyed_rows(parse_list_rows(fh.read())))
+    return keys
+
+
+def published_identities() -> dict[tuple, str]:
+    """Identity numbers from the previously published officers table.
+
+    The source occasionally blanks an officer's identity number while keeping the
+    rest of the biodata; the last published number is carried forward for them.
+    Only fingerprints that pick out exactly one officer are usable.
+    """
+    path = os.path.join(PARTIAL_DIR, "officers.parquet")
+    if not os.path.exists(path):
+        return {}
+    df = pd.read_parquet(path, columns=["ID", "Name", "Date_of_Birth", "Cadre", "Allotment_Year"])
+    candidates: dict[tuple, set[str]] = {}
+    for rec in df.to_dict("records"):
+        fp = fingerprint(rec["Name"], rec["Date_of_Birth"], rec["Cadre"], rec["Allotment_Year"])
+        candidates.setdefault(fp, set()).add(SHARED_ID_SUFFIX.sub("", rec["ID"]))
+    return {fp: ids.pop() for fp, ids in candidates.items() if len(ids) == 1 and fp[1]}
+
+
+def carry_forward_identities(pages: list[Page]) -> list[Page]:
+    """Restore blanked identity numbers that are unambiguous and unclaimed."""
+    known = published_identities()
+    claimed = {page.identity for page in pages if page.identity}
+    for page in pages:
+        if page.identity:
+            continue
+        o = page.officer
+        ident = known.get(fingerprint(o.get("name", ""), o.get("date_of_birth", ""),
+                                      o.get("cadre", ""), o.get("allotment_year", "")))
+        if ident and ident not in claimed:
+            o["identity_no"] = ident
+            claimed.add(ident)
+            print(f"  carried forward blanked identity {ident} for {o.get('name')}")
+    return pages
+
+
+def same_person(a: Page, b: Page) -> bool:
+    dob_a, dob_b = a.officer.get("date_of_birth"), b.officer.get("date_of_birth")
+    return (bool(dob_a) and dob_a == dob_b) or (
+        bare_name(a.officer.get("name", "")) == bare_name(b.officer.get("name", "")))
+
+
+def assign_officers(pages: list[Page]) -> list[tuple[str, Page]]:
+    """Pick one page per officer and give every officer a unique ID.
+
+    The source sometimes issues one identity number to several different people
+    (pages agreeing on neither date of birth nor name). Each keeps a record: the
+    person first seen holds the plain number and later ones get -2, -3, ... in
+    fetch order, which stays stable because index.jsonl is append-only. Pages of
+    the same person (an upstream duplicate row) collapse to the freshest fetch.
+    """
+    by_identity: dict[str, list[Page]] = {}
+    for page in pages:
+        by_identity.setdefault(page.identity, []).append(page)
+
+    assigned = []
+    for identity, group in by_identity.items():
+        people: list[list[Page]] = []
+        for page in sorted(group, key=lambda p: p.position):
+            match = next((person for person in people
+                          if any(same_person(page, other) for other in person)), None)
+            if match is None:
+                people.append([page])
+            else:
+                match.append(page)
+        for n, person in enumerate(people, start=1):
+            freshest = max(person, key=lambda p: (p.mtime, p.position))
+            assigned.append((identity if n == 1 else f"{identity}-{n}", freshest))
+            if n > 1:
+                print(f"  shared identity {identity}: {freshest.officer.get('name')} "
+                      f"published as {identity}-{n}")
+    return sorted(assigned, key=lambda item: item[1].file_hash)
+
+
+def load_pages(index: dict[str, dict]) -> list[Page]:
+    """Parse the biodata pages that belong in the dataset."""
+    position = {file_hash: n for n, file_hash in enumerate(index)}
+    listed = listed_keys()
+    files = sorted(glob.glob(os.path.join(DETAIL_DIR, "*.html")))
+    print(f"Parsing {len(files)} biodata pages ...")
+    pages, superseded, test_records = [], 0, 0
+    for path in files:
+        file_hash = os.path.splitext(os.path.basename(path))[0]
+        if listed is not None and file_hash not in listed:
+            superseded += 1
+            continue
+        with open(path, encoding="utf-8") as fh:
+            officer, children = parse_detail(fh.read())
+        if TEST_RECORD.search(officer.get("name", "")):
+            test_records += 1
+            continue
+        pages.append(Page(file_hash, position.get(file_hash, len(position)),
+                          os.path.getmtime(path), officer, children))
+    print(f"  skipped {superseded} superseded pages and {test_records} test records")
+
+    pages = carry_forward_identities(pages)
+    unidentified = [p for p in pages if not p.identity]
+    print(f"  skipped {len(unidentified)} pages without an identity number")
+    return [p for p in pages if p.identity]
 
 
 def main() -> None:
@@ -391,24 +528,9 @@ def main() -> None:
     officers: list[dict] = []
     child_rows: dict[str, list[dict]] = {k: [] for k, _ in CHILD_SECTIONS.values()}
 
-    files = sorted(glob.glob(os.path.join(DETAIL_DIR, "*.html")))
-    print(f"Parsing {len(files)} biodata pages ...")
-    parsed = []
-    for path in files:
-        file_hash = os.path.splitext(os.path.basename(path))[0]
-        with open(path, encoding="utf-8") as fh:
-            officer, children = parse_detail(fh.read())
-
-        identity = officer.get("identity_no", "")
-        if not identity:
-            continue
-        parsed.append((file_hash, identity, officer, children))
-
-    winner = freshest_pages(parsed, index)
-
-    for file_hash, identity, officer, children in parsed:
-        if winner[identity] != file_hash:
-            continue
+    for identity, page in assign_officers(load_pages(index)):
+        file_hash, officer, children = page.file_hash, page.officer, page.children
+        officer["identity_no"] = identity
 
         meta = index.get(file_hash, {})
         officer["date_of_joining"] = meta.get("date_of_joining", "")

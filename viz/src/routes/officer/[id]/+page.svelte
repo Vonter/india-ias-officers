@@ -26,6 +26,7 @@
 	import Section from '$lib/components/Section.svelte';
 	import Loading from '$lib/components/Loading.svelte';
 	import SEO from '$lib/components/SEO.svelte';
+	import { officerPath } from '$lib/routes';
 
 	const SITE_URL = 'https://india-ias-officers.pages.dev';
 
@@ -188,7 +189,7 @@
 {#if officer}
 	{@const cadre = display(officer.cadre)}
 	{@const batch = displayYear(officer.allotment_year)}
-	{@const profileUrl = `${SITE_URL}/officer/${id}`}
+	{@const profileUrl = `${SITE_URL}${officerPath(id)}`}
 	<SEO
 		title="{officer.name} - IAS Directory"
 		description={`Profile of ${officer.name}, IAS officer${cadre ? ` of the ${cadre} cadre` : ''}${batch ? ` (${batch} batch)` : ''}. Biodata, career postings, education, training and awards.`}
@@ -217,7 +218,7 @@
 		]}
 	/>
 {:else}
-	<SEO title="Officer profile — IAS Directory" url="{SITE_URL}/officer/{id}" />
+	<SEO title="Officer profile — IAS Directory" url="{SITE_URL}{officerPath(id)}" />
 {/if}
 
 <div class="mx-auto max-w-5xl px-5 py-8">

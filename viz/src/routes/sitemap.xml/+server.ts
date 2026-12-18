@@ -1,4 +1,5 @@
 import { FACETS } from '$lib/facets';
+import { officerPath } from '$lib/routes';
 import { directoryPageCount, loadOfficerRefs } from '$lib/server/officers';
 
 export const prerender = true;
@@ -17,7 +18,7 @@ export async function GET() {
 		url('/'),
 		...FACETS.map((f) => url(`/explore/${f.id}`)),
 		...Array.from({ length: pages }, (_, i) => url(`/directory/${i + 1}`)),
-		...officers.map((o) => url(`/officer/${o.id}`))
+		...officers.map((o) => url(officerPath(o.id)))
 	];
 
 	const body = `<?xml version="1.0" encoding="UTF-8"?>

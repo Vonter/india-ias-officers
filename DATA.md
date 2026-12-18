@@ -10,7 +10,7 @@ One row per officer: bio details and central-deputation summary.
 
 | Variable | Type | Description |
 |----------|------|-------------|
-| ID | string | Unique identity number of the officer |
+| ID | string | Unique identity number of the officer (suffixed `-N` when the number is reused across officers) |
 | Name | string | Name of the officer |
 | Cadre | string | State cadre the officer is allotted to |
 | Allotment_Year | string | Year of allotment to the service |
@@ -125,3 +125,12 @@ Awards and publications (Section IX of the biodata).
 | awards_given_by_publisher | string | Awarding body or publisher |
 | subject | string | Subject of the award/publication |
 | level | string | Level of the award/publication |
+
+## Notes
+
+* The dataset mirrors the officers currently listed in the directory. Biodata of a listing that the source has since replaced (a corrected name, cadre, allotment year or identity number) is not carried over.
+* Upstream test records (names ending in "Demo") are excluded.
+* Listings whose biodata carries no identity number are excluded, except where the source has blanked the number of an officer published earlier; that officer keeps their last published `ID`.
+* The source occasionally issues one identity number to several different officers (mostly officers promoted from the State Civil Services in the AGMUT and Assam-Meghalaya cadres). Every officer keeps a record: the one seen first keeps the plain number and the others get a `-2`, `-3`, … suffix (e.g. `01UT822A01-2`).
+* Conversely, some officers (again mostly State Civil Service promotees and long-retired officers) appear in the source under two separate identity numbers, usually one sparse record and one fuller one. Both records are published as reported on the source.
+* `Allotment_Year` values of `1900` or `0`, and dates in the year 1900, are source placeholders for unknown values.

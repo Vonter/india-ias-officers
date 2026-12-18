@@ -4,6 +4,7 @@
 	import StatusBadges from './StatusBadges.svelte';
 	import { displayYear, isPresent } from '$lib/format';
 	import type { Officer } from '$lib/types';
+	import { officerPath } from '$lib/routes';
 
 	let { officer, note }: { officer: Officer; note?: string } = $props();
 
@@ -11,7 +12,7 @@
 </script>
 
 <a
-	href="{base}/officer/{officer.identity_no}"
+	href="{base}{officerPath(officer.identity_no)}"
 	class="group flex items-start gap-4 border-b border-line bg-card px-4 py-4 transition-colors hover:bg-paper-dim"
 >
 	<div class="min-w-0 flex-1">

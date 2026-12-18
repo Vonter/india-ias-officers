@@ -12,7 +12,8 @@ The site (knowyourofficerIAs.aspx) is a classic ASP.NET WebForms page:
 
 To enumerate everybody we search each letter A-Z and collect the union of rows.
 A row has no stable id of its own, so rows are de-duplicated on the composite
-(name, service, cadre, allotment year, date of joining); the true identity
+(name, service, cadre, allotment year, date of joining), with namesakes that
+share all of those told apart by their order within the grid; the true identity
 number only appears on the biodata page and is used for final de-duplication in
 parse.py.
 
@@ -31,6 +32,7 @@ resumable on the same terms: pages already refreshed this run are skipped.
 """
 from __future__ import annotations
 
+import collections
 import hashlib
 import html
 import json
@@ -71,9 +73,9 @@ HIDDEN_FIELDS = (
 # Tunables (override via environment for testing / politeness).
 DELAY = float(os.environ.get("FETCH_DELAY", "0.5"))
 TIMEOUT = float(os.environ.get("FETCH_TIMEOUT", "120"))
-MAX_RETRIES = int(os.environ.get("FETCH_RETRIES", "4"))
+MAX_RETRIES = int(os.environ.get("FETCH_RETRIES", "8"))
 # Restrict the run, e.g. FETCH_LETTERS=AB or FETCH_MAX_DETAILS=5 for a smoke test.
-RUN_LETTERS = os.environ.get("FETCH_LETTERS", LETTERS)
+RUN_LETTERS = os.environ.get("FETCH_LETTERS", "")
 MAX_DETAILS = int(os.environ.get("FETCH_MAX_DETAILS", "0"))  # 0 = unlimited
 # Re-fetch pages older than this many hours (0 = only ever fetch new officers).
 REFRESH_AFTER = float(os.environ.get("FETCH_REFRESH_AFTER", "0"))
@@ -201,10 +203,29 @@ def is_detail_page(text: str) -> bool:
     return "Identity No." in text and "Complete Biodata" in text
 
 
-def provisional_key(row: dict[str, str]) -> str:
+def provisional_key(row: dict[str, str], occurrence: int = 1) -> str:
+    """Stable file key for a grid row.
+
+    Namesakes (or upstream duplicate records) can share every listed field, so
+    the Nth repeat of a row within one grid is keyed separately; the first
+    occurrence keeps the plain key so existing pages stay valid.
+    """
     parts = [row["name"], row["service"], row["cadre"],
              row["allotment_year"], row["date_of_joining"]]
+    if occurrence > 1:
+        parts.append(str(occurrence))
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def keyed_rows(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
+    """Pair each grid row with its key, disambiguating rows that collide."""
+    occurrences: collections.Counter[str] = collections.Counter()
+    keyed = []
+    for row in rows:
+        base = provisional_key(row)
+        occurrences[base] += 1
+        keyed.append((provisional_key(row, occurrences[base]), row))
+    return keyed
 
 
 # --------------------------------------------------------------------------- #
@@ -227,6 +248,24 @@ def needs_refresh(path: str, key: str, cutoff: float,
         return os.path.getmtime(path) < cutoff
     except OSError:  # indexed but the file is gone
         return True
+
+
+def letter_order() -> str:
+    """Letters to search, smallest previous results grid first.
+
+    Every detail request echoes its grid's view-state, which grows with the row
+    count (the commonest letters exceed 20 MB). Visiting small grids first means
+    most officers are fetched through cheap requests, and the large grids that
+    come last mostly hold rows already fresh.
+    """
+    if RUN_LETTERS:
+        return RUN_LETTERS
+
+    def previous_size(letter: str) -> int:
+        path = os.path.join(LIST_DIR, f"list_{letter}.html")
+        return os.path.getsize(path) if os.path.exists(path) else 0
+
+    return "".join(sorted(LETTERS, key=previous_size))
 
 
 def load_seen() -> set[str]:
@@ -255,7 +294,7 @@ def main() -> None:
 
     index_fh = open(INDEX_PATH, "a", encoding="utf-8")
     try:
-        for letter in RUN_LETTERS:
+        for letter in letter_order():
             session = new_session()
             print(f"[{letter}] searching ...", flush=True)
             list_html = fetch_list(session, letter)
@@ -267,8 +306,7 @@ def main() -> None:
             rows = parse_list_rows(list_html)
             print(f"[{letter}] {len(rows)} rows", flush=True)
 
-            for row in rows:
-                key = provisional_key(row)
+            for key, row in keyed_rows(rows):
                 detail_path = os.path.join(DETAIL_DIR, f"{key}.html")
                 known = key in seen or os.path.exists(detail_path)
                 if known and not needs_refresh(detail_path, key, cutoff, eligible):

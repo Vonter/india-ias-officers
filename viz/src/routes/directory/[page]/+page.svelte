@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import SEO from '$lib/components/SEO.svelte';
+	import { officerPath } from '$lib/routes';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -48,7 +49,7 @@
 		{#each data.officers as officer (officer.id)}
 			<li>
 				<a
-					href="{base}/officer/{officer.id}"
+					href="{base}{officerPath(officer.id)}"
 					class="block truncate py-1.5 text-ink transition-colors hover:text-accent"
 				>
 					{officer.name}

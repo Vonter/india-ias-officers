@@ -23,5 +23,3 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 /static/data/
 
-# Derived nested source consumed by scripts/prepare-data.mjs
-/data-src/
